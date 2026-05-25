@@ -39,6 +39,8 @@ def send(ctx, md_path: Path, account_override: str | None, dry_run: bool):
     contacts = load_contacts(root)
     accounts = load_accounts(root)
     draft = parse_md(md_path, contacts)
+    if not draft.subject.strip():
+        raise click.UsageError(f"{md_path} frontmatter 缺少 subject")
     account = pick_account(accounts, account_override or draft.account)
     send_draft(draft, account, dry_run=dry_run)
     click.echo(f"✓ 已发送 {md_path} (账户: {account.name})" if not dry_run else "")
