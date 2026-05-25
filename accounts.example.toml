@@ -1,0 +1,22 @@
+# 账户示例：复制为 accounts.toml 后修改，然后在 .env 里填密码。
+# 本文件可以入库，accounts.toml 也可以入库（不含密码）；密码必须放在环境变量里。
+#
+# 如果你想要个人覆盖（例如本地用自己的发件账户），把覆盖写在 accounts.local.toml，
+# 该文件已被 .gitignore 排除。
+
+[accounts.example]
+display_name = "示例发件人"
+smtp_host    = "smtp.example.com"
+smtp_port    = 465
+imap_host    = "imap.example.com"
+imap_port    = 993
+user         = "you@example.com"
+password_env = "EXAMPLE_SMTP_PASSWORD"
+# reply_to   = "team@example.com"   # 可选，覆盖 Reply-To
+
+# 你可以注册任意多个账户：
+# [accounts.work]
+# display_name = "..."
+# smtp_host    = "..."
+# ...
+# password_env = "WORK_SMTP_PASSWORD"

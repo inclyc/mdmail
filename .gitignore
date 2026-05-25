@@ -1,0 +1,24 @@
+# Build / venv
+__pycache__/
+*.pyc
+.venv/
+dist/
+build/
+*.egg-info/
+
+# 本地配置（含密码）
+.env
+.env.*
+!.env.example
+
+# 本地用户的私有账户/联系人覆盖
+accounts.local.toml
+contacts.local.toml
+
+# 渲染产物
+*.html.preview
+
+# 编辑器
+.DS_Store
+.vscode/
+.idea/
