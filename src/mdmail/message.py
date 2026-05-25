@@ -48,14 +48,12 @@ def parse_md(path: str | Path, contacts: Contacts) -> MailDraft:
     post = frontmatter.load(path)
     meta = post.metadata
 
-    if "subject" not in meta:
-        raise ValueError(f"{path} 缺少 frontmatter 字段：subject")
     if "to" not in meta:
         raise ValueError(f"{path} 缺少 frontmatter 字段：to")
 
     reply_to_raw = meta.get("reply_to")
     return MailDraft(
-        subject=str(meta["subject"]),
+        subject=str(meta.get("subject", "")),
         to=_resolve_many(_as_list(meta["to"]), contacts),
         cc=_resolve_many(_as_list(meta.get("cc")), contacts),
         bcc=_resolve_many(_as_list(meta.get("bcc")), contacts),
