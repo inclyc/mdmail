@@ -96,6 +96,45 @@ def reply(
 
 @main.command()
 @click.argument("md_path", type=click.Path(exists=True, dir_okay=False, path_type=Path))
+@click.option("--account", "account_override", default=None, help="覆盖 frontmatter 中的 account")
+@click.option(
+    "--to",
+    "to_extra",
+    multiple=True,
+    required=True,
+    help="转发收件人（别名 / 邮箱 / 'Name <addr>'），可多次指定",
+)
+@click.option("--cc", "cc_extra", multiple=True, help="转发抄送，可多次指定")
+@click.option("--bcc", "bcc_extra", multiple=True, help="转发密送，可多次指定")
+@click.option("--dry-run", is_flag=True, help="不发，只打印将发给谁")
+@click.pass_context
+def forward(
+    ctx,
+    md_path: Path,
+    account_override: str | None,
+    to_extra: tuple[str, ...],
+    cc_extra: tuple[str, ...],
+    bcc_extra: tuple[str, ...],
+    dry_run: bool,
+):
+    """转发一封 .md 邮件给新收件人：subject 前加「（转发）」，原 to/cc 丢弃。"""
+    root = ctx.obj["root"]
+    contacts = load_contacts(root)
+    accounts = load_accounts(root)
+    draft = parse_md(md_path, contacts)
+    if not draft.subject.strip():
+        raise click.UsageError(f"{md_path} frontmatter 缺少 subject")
+    draft.subject = f"（转发）{draft.subject}"
+    draft.to = [contacts.resolve(v) for v in to_extra]
+    draft.cc = [contacts.resolve(v) for v in cc_extra]
+    draft.bcc = [contacts.resolve(v) for v in bcc_extra]
+    account = pick_account(accounts, account_override or draft.account)
+    send_draft(draft, account, dry_run=dry_run)
+    click.echo(f"✓ 已转发 {md_path} (账户: {account.name})" if not dry_run else "")
+
+
+@main.command()
+@click.argument("md_path", type=click.Path(exists=True, dir_okay=False, path_type=Path))
 @click.option(
     "--out",
     type=click.Path(dir_okay=False, path_type=Path),
