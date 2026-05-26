@@ -31,9 +31,21 @@ def main(ctx: click.Context, root: Path | None):
 @main.command()
 @click.argument("md_path", type=click.Path(exists=True, dir_okay=False, path_type=Path))
 @click.option("--account", "account_override", default=None, help="覆盖 frontmatter 中的 account")
+@click.option(
+    "--bcc",
+    "bcc_extra",
+    multiple=True,
+    help="追加密送收件人（别名 / 邮箱 / 'Name <addr>'）",
+)
 @click.option("--dry-run", is_flag=True, help="不发，只打印将发给谁")
 @click.pass_context
-def send(ctx, md_path: Path, account_override: str | None, dry_run: bool):
+def send(
+    ctx,
+    md_path: Path,
+    account_override: str | None,
+    bcc_extra: tuple[str, ...],
+    dry_run: bool,
+):
     """发一封 .md 邮件。"""
     root = ctx.obj["root"]
     contacts = load_contacts(root)
@@ -41,6 +53,7 @@ def send(ctx, md_path: Path, account_override: str | None, dry_run: bool):
     draft = parse_md(md_path, contacts)
     if not draft.subject.strip():
         raise click.UsageError(f"{md_path} frontmatter 缺少 subject")
+    draft.bcc += [contacts.resolve(v) for v in bcc_extra]
     account = pick_account(accounts, account_override or draft.account)
     send_draft(draft, account, dry_run=dry_run)
     click.echo(f"✓ 已发送 {md_path} (账户: {account.name})" if not dry_run else "")
