@@ -5,7 +5,9 @@ to:
   - alice
 cc:
   - team
-# 也可以手工指定 in_reply_to / references；不写时用 `mdmail reply` 通过 IMAP+fzf 自动选择
+# 通常用法：先 `mdmail quote reply.md` 自动写入 in_reply_to/references
+# 并追加引用块到正文末尾，编辑裁剪后再 `mdmail reply reply.md` 发送。
+# 也可以手工写 in_reply_to / references 跳过 quote 步骤：
 # in_reply_to: <abc@example.com>
 # references:
 #   - <abc@example.com>

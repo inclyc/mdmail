@@ -10,7 +10,13 @@ import click
 from mdmail.config import load_accounts, load_contacts, pick_account
 from mdmail.message import parse_md
 from mdmail.render import render_md_to_html
-from mdmail.reply import fetch_recent, pick_with_fzf, reply_headers
+from mdmail.reply import (
+    fetch_body,
+    fetch_recent,
+    format_quote_block,
+    pick_with_fzf,
+    replace_quote_block,
+)
 from mdmail.send import send_draft
 
 
@@ -64,34 +70,76 @@ def send(
 @click.option("--account", "account_override", default=None)
 @click.option("--folder", default="INBOX")
 @click.option("--count", default=30, type=int, help="拉取最近 N 封")
+@click.pass_context
+def quote(
+    ctx,
+    md_path: Path,
+    account_override: str | None,
+    folder: str,
+    count: int,
+):
+    """从 IMAP 选一封信，把 in_reply_to/references 写入 frontmatter，
+    并在正文末尾追加 markdown 引用块（marker 之间）。不发送。"""
+    import frontmatter
+
+    root = ctx.obj["root"]
+    accounts = load_accounts(root)
+
+    post = frontmatter.load(md_path)
+    account_name = account_override or post.metadata.get("account")
+    account = pick_account(accounts, account_name)
+
+    targets = fetch_recent(account, folder=folder, count=count)
+    target = pick_with_fzf(targets)
+
+    text, source = fetch_body(account, target, folder=folder)
+    block = format_quote_block(target, text, source)
+
+    post.metadata["in_reply_to"] = target.message_id
+    post.metadata["references"] = target.references + [target.message_id]
+    if not str(post.metadata.get("subject", "")).strip():
+        post.metadata["subject"] = target.reply_subject
+
+    post.content = replace_quote_block(post.content, block)
+
+    md_path.write_text(frontmatter.dumps(post) + "\n", encoding="utf-8")
+    click.echo(
+        f"✓ 已写入 in_reply_to + 引用块到 {md_path}\n"
+        f"  原邮件：{target.subject!r} ({target.from_})\n"
+        f"  请编辑裁剪引用，然后 mdmail reply {md_path}"
+    )
+
+
+@main.command()
+@click.argument("md_path", type=click.Path(exists=True, dir_okay=False, path_type=Path))
+@click.option("--account", "account_override", default=None)
 @click.option("--dry-run", is_flag=True)
 @click.pass_context
 def reply(
     ctx,
     md_path: Path,
     account_override: str | None,
-    folder: str,
-    count: int,
     dry_run: bool,
 ):
-    """回复邮件：fzf 选目标，自动写入 in-reply-to / references。"""
+    """发送一封回复邮件：要求 frontmatter 已有 in_reply_to。
+    通常先用 mdmail quote 准备引用块，编辑裁剪后再用 mdmail reply 发送。
+    """
     root = ctx.obj["root"]
     contacts = load_contacts(root)
     accounts = load_accounts(root)
     draft = parse_md(md_path, contacts)
+    if not draft.in_reply_to:
+        raise click.UsageError(
+            f"{md_path} frontmatter 缺少 in_reply_to。\n"
+            f"  - 想引用既有邮件：先运行 mdmail quote {md_path}\n"
+            f"  - 想发普通邮件：用 mdmail send {md_path}"
+        )
+    if not draft.subject.strip():
+        raise click.UsageError(f"{md_path} frontmatter 缺少 subject")
     account = pick_account(accounts, account_override or draft.account)
-
-    targets = fetch_recent(account, folder=folder, count=count)
-    target = pick_with_fzf(targets)
-    in_reply_to, refs, reply_subject = reply_headers(target)
-    draft.in_reply_to = in_reply_to
-    draft.references = refs
-    if not draft.subject:
-        draft.subject = reply_subject
-
     send_draft(draft, account, dry_run=dry_run)
     if not dry_run:
-        click.echo(f"✓ 已回复 {target.subject!r} ({account.name})")
+        click.echo(f"✓ 已回复 {md_path} ({account.name})")
 
 
 @main.command()

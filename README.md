@@ -6,7 +6,7 @@
 - **元数据**（subject / to / cc / in_reply_to …）写在 frontmatter 里，整个邮件就是一个文件
 - **账户** 用 `accounts.toml` 集中管理，**密码** 走环境变量（`.env` 或 shell 都行）
 - **联系人别名** 用 `contacts.toml`，frontmatter 里直接 `to: [alice]`
-- 支持 `mdmail reply`：用 fzf 从 IMAP 收件箱挑一封，自动写入 `In-Reply-To` / `References`
+- 回复分两步：`mdmail quote` 拉原文 + 写 `In-Reply-To`/`References` + 追加引用块到 .md；`mdmail reply` 校验后发送
 
 ## 安装
 
@@ -70,12 +70,26 @@ mdmail send mails/2026-05-26-周会.md --dry-run    # 不发，只打印收件�
 
 ## 回复别人
 
-写好 `.md`（`subject` 留空也行，会自动用 `Re: 原标题`），然后：
+回复分两步：先 `mdmail quote` 拉原邮件正文当草稿，编辑裁剪后再 `mdmail reply` 发出去。
 
 ```bash
+# 1. 准备：fzf 从 IMAP 选一封，把 in_reply_to/references 写进 frontmatter，
+#    并把原文转成 markdown 引用块追加到 .md 末尾（包在 mdmail:quote-begin/end 之间）。
+mdmail quote mails/reply.md
+
+# 2. 用编辑器打开 reply.md，裁剪引用块（保留要回应的几句即可），
+#    在引用块上方写自己的回复内容。
+
+# 3. 发送：reply 会校验 in_reply_to 已存在，发送时自动剥掉 marker 注释。
 mdmail reply mails/reply.md
-# fzf 弹出最近 30 封，挑一封即可；In-Reply-To / References 会自动注入
+mdmail reply mails/reply.md --dry-run     # 不发，只打印收件人
 ```
+
+错误处理：
+- 没跑过 `quote` 直接 `reply` → 报错提示先 `mdmail quote` 或改用 `mdmail send`
+- 想换引用目标 → 再跑一次 `mdmail quote`，会覆盖既有 marker 块
+- 想发线程内邮件但不引用原文 → 手写 `in_reply_to` 后直接 `mdmail reply`
+- 原邮件仅含 HTML → `quote` 用 `html2text` 兜底转换，块内会插入「转换可能有损」的注释提醒校对
 
 ## 预览
 

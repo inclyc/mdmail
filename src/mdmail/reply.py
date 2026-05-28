@@ -1,9 +1,11 @@
-"""IMAP 拉最近邮件 + fzf 选择，组装回复 headers。"""
+"""IMAP 选信 + 拉正文，给 quote / reply 子命令使用。"""
 
 from __future__ import annotations
 
 import email
+import email.policy
 import imaplib
+import re
 import shutil
 import subprocess
 from dataclasses import dataclass, field
@@ -13,6 +15,9 @@ from email.utils import parsedate_to_datetime
 
 from mdmail.config import Account
 
+QUOTE_BEGIN = "<!-- mdmail:quote-begin -->"
+QUOTE_END = "<!-- mdmail:quote-end -->"
+
 
 @dataclass
 class ReplyTarget:
@@ -21,6 +26,7 @@ class ReplyTarget:
     subject: str
     from_: str
     date: str
+    uid: str = ""
     sort_key: datetime = field(
         default_factory=lambda: datetime.min.replace(tzinfo=timezone.utc)
     )
@@ -60,7 +66,7 @@ def fetch_recent(
             return []
         typ, fetched = m.fetch(
             b",".join(ids).decode(),
-            "(BODY.PEEK[HEADER.FIELDS (MESSAGE-ID REFERENCES SUBJECT FROM DATE)])",
+            "(UID BODY.PEEK[HEADER.FIELDS (MESSAGE-ID REFERENCES SUBJECT FROM DATE)])",
         )
         if typ != "OK":
             raise RuntimeError(f"IMAP fetch failed: {typ}")
@@ -69,6 +75,9 @@ def fetch_recent(
     for part in fetched:
         if not isinstance(part, tuple):
             continue
+        meta = part[0] if isinstance(part[0], bytes) else b""
+        uid_match = re.search(rb"UID (\d+)", meta)
+        uid = uid_match.group(1).decode() if uid_match else ""
         msg = email.message_from_bytes(part[1])
         mid = (msg.get("Message-ID") or msg.get("Message-Id") or "").strip()
         if not mid:
@@ -92,6 +101,7 @@ def fetch_recent(
                 subject=_decode(msg.get("Subject")),
                 from_=_decode(msg.get("From")),
                 date=date_str,
+                uid=uid,
                 sort_key=sort_dt,
             )
         )
@@ -115,7 +125,7 @@ def pick_with_fzf(targets: list[ReplyTarget]) -> ReplyTarget:
             "--with-nth=2..",
             "--delimiter=\t",
             "--layout=reverse",
-            "--prompt=回复哪封? > ",
+            "--prompt=引用哪封? > ",
         ],
         input="\n".join(lines),
         text=True,
@@ -127,7 +137,76 @@ def pick_with_fzf(targets: list[ReplyTarget]) -> ReplyTarget:
     return targets[idx]
 
 
-def reply_headers(target: ReplyTarget) -> tuple[str, list[str], str]:
-    """返回 (in_reply_to, references, reply_subject)。"""
-    refs = target.references + [target.message_id]
-    return target.message_id, refs, target.reply_subject
+def fetch_body(
+    account: Account, target: ReplyTarget, folder: str = "INBOX"
+) -> tuple[str, str]:
+    """按 UID 拉一封信的正文，返回 (text, source) 其中 source ∈ {'plain','html','empty'}.
+
+    优先 text/plain；若仅有 HTML 则用 html2text 兜底。
+    """
+    if not target.uid:
+        raise RuntimeError("ReplyTarget 没有 UID（IMAP 服务器未返回？）")
+    with imaplib.IMAP4_SSL(account.imap_host, account.imap_port) as m:
+        m.login(account.user, account.password)
+        m.select(folder, readonly=True)
+        typ, fetched = m.uid("FETCH", target.uid, "(BODY.PEEK[])")
+        if typ != "OK":
+            raise RuntimeError(f"IMAP fetch body failed: {typ}")
+        raw = next(
+            (p[1] for p in fetched if isinstance(p, tuple)), None
+        )
+    if not raw:
+        return "", "empty"
+
+    msg = email.message_from_bytes(raw, policy=email.policy.default)
+    body = msg.get_body(preferencelist=("plain", "html"))
+    if body is None:
+        return "", "empty"
+    text = body.get_content()
+    if body.get_content_type() == "text/html":
+        import html2text
+
+        h = html2text.HTML2Text()
+        h.body_width = 0
+        h.ignore_images = True
+        return h.handle(text).strip(), "html"
+    return text.strip(), "plain"
+
+
+def format_quote_block(target: ReplyTarget, text: str, source: str) -> str:
+    """把原文格式化成 markdown 引用块（带 marker）。"""
+    lines = text.splitlines() if text else []
+    # 折叠连续空行，避免嵌套引用产生大量 `> ` 空行
+    quoted = "\n".join(f"> {ln}" if ln else ">" for ln in lines) or "> (空)"
+    note = "" if source != "html" else "<!-- 原邮件仅含 HTML，转换可能有损，请校对 -->\n"
+    header = f"On {target.date}, {target.from_} wrote:" if target.date else f"{target.from_} wrote:"
+    return (
+        f"{QUOTE_BEGIN}\n"
+        f"\n"
+        f"{note}"
+        f"{header}\n"
+        f"\n"
+        f"{quoted}\n"
+        f"\n"
+        f"{QUOTE_END}\n"
+    )
+
+
+def strip_quote_markers(body: str) -> str:
+    """把 marker 注释从正文中去掉（保留 `> ` 引用文本本身）。"""
+    return body.replace(QUOTE_BEGIN, "").replace(QUOTE_END, "")
+
+
+def replace_quote_block(body: str, new_block: str) -> str:
+    """重写正文里既有的引用块；若不存在则追加到末尾。"""
+    begin = body.find(QUOTE_BEGIN)
+    end = body.find(QUOTE_END)
+    if begin != -1 and end != -1 and end > begin:
+        end_full = end + len(QUOTE_END)
+        before = body[:begin].rstrip()
+        after = body[end_full:].lstrip("\n")
+        joined = (before + "\n\n" + new_block.rstrip() + "\n").lstrip("\n")
+        return joined + ("\n" + after if after else "")
+    base = body.rstrip()
+    sep = "\n\n" if base else ""
+    return base + sep + new_block.rstrip() + "\n"

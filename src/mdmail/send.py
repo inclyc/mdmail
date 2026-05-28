@@ -10,6 +10,7 @@ from pathlib import Path
 from mdmail.config import Account, Contacts, load_accounts, load_contacts, pick_account
 from mdmail.message import MailDraft, parse_md
 from mdmail.render import render_md_to_html
+from mdmail.reply import strip_quote_markers
 
 
 def _build_message(draft: MailDraft, account: Account) -> EmailMessage:
@@ -29,8 +30,9 @@ def _build_message(draft: MailDraft, account: Account) -> EmailMessage:
         refs = draft.references or [draft.in_reply_to]
         msg["References"] = " ".join(refs)
 
-    msg.set_content(draft.body_md)
-    html = render_md_to_html(draft.body_md)
+    body_md = strip_quote_markers(draft.body_md)
+    msg.set_content(body_md)
+    html = render_md_to_html(body_md)
     msg.add_alternative(html, subtype="html")
     return msg
 
