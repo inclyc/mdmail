@@ -11,6 +11,7 @@ from mdmail.config import load_accounts, load_contacts, pick_account
 from mdmail.message import parse_md
 from mdmail.render import render_md_to_html
 from mdmail.reply import (
+    build_recipients,
     fetch_body,
     fetch_recent,
     format_quote_block,
@@ -66,10 +67,17 @@ def send(
 
 
 @main.command()
-@click.argument("md_path", type=click.Path(exists=True, dir_okay=False, path_type=Path))
+@click.argument("md_path", type=click.Path(dir_okay=False, path_type=Path))
 @click.option("--account", "account_override", default=None)
 @click.option("--folder", default="INBOX")
 @click.option("--count", default=30, type=int, help="拉取最近 N 封")
+@click.option(
+    "--reply",
+    "reply_mode",
+    type=click.Choice(["all", "only", "none"]),
+    default="all",
+    help="收件人模式：all=回复全部（默认），only=仅回复发件人，none=不写收件人",
+)
 @click.pass_context
 def quote(
     ctx,
@@ -77,17 +85,28 @@ def quote(
     account_override: str | None,
     folder: str,
     count: int,
+    reply_mode: str,
 ):
-    """从 IMAP 选一封信，把 in_reply_to/references 写入 frontmatter，
-    并在正文末尾追加 markdown 引用块（marker 之间）。不发送。"""
+    """从 IMAP 选一封信，把 in_reply_to/references/subject/to/cc 写入 frontmatter，
+    并在正文末尾追加 markdown 引用块（marker 之间）。不发送。
+
+    md_path 可以不存在，会用最小 frontmatter 新建。
+    """
     import frontmatter
 
     root = ctx.obj["root"]
+    contacts = load_contacts(root)
     accounts = load_accounts(root)
 
-    post = frontmatter.load(md_path)
+    if md_path.exists():
+        post = frontmatter.load(md_path)
+    else:
+        post = frontmatter.Post(content="")
+
     account_name = account_override or post.metadata.get("account")
     account = pick_account(accounts, account_name)
+    if not post.metadata.get("account"):
+        post.metadata["account"] = account.name
 
     targets = fetch_recent(account, folder=folder, count=count)
     target = pick_with_fzf(targets)
@@ -95,17 +114,28 @@ def quote(
     text, source = fetch_body(account, target, folder=folder)
     block = format_quote_block(target, text, source)
 
+    post.metadata["subject"] = target.reply_subject
     post.metadata["in_reply_to"] = target.message_id
     post.metadata["references"] = target.references + [target.message_id]
-    if not str(post.metadata.get("subject", "")).strip():
-        post.metadata["subject"] = target.reply_subject
+
+    to_list, cc_list = build_recipients(
+        target, contacts, account.user, reply_mode
+    )
+    if to_list:
+        post.metadata["to"] = to_list
+    if cc_list:
+        post.metadata["cc"] = cc_list
+    elif "cc" in post.metadata and reply_mode != "none":
+        del post.metadata["cc"]
 
     post.content = replace_quote_block(post.content, block)
 
+    md_path.parent.mkdir(parents=True, exist_ok=True)
     md_path.write_text(frontmatter.dumps(post) + "\n", encoding="utf-8")
     click.echo(
         f"✓ 已写入 in_reply_to + 引用块到 {md_path}\n"
         f"  原邮件：{target.subject!r} ({target.from_})\n"
+        f"  reply 模式：{reply_mode}  to={to_list or '∅'}  cc={cc_list or '∅'}\n"
         f"  请编辑裁剪引用，然后 mdmail reply {md_path}"
     )
 

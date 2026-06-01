@@ -11,9 +11,9 @@ import subprocess
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from email.header import decode_header, make_header
-from email.utils import parsedate_to_datetime
+from email.utils import getaddresses, parsedate_to_datetime
 
-from mdmail.config import Account
+from mdmail.config import Account, Contacts
 
 QUOTE_BEGIN = "<!-- mdmail:quote-begin -->"
 QUOTE_END = "<!-- mdmail:quote-end -->"
@@ -26,6 +26,9 @@ class ReplyTarget:
     subject: str
     from_: str
     date: str
+    from_addr: str = ""
+    to_addrs: list[str] = field(default_factory=list)
+    cc_addrs: list[str] = field(default_factory=list)
     uid: str = ""
     sort_key: datetime = field(
         default_factory=lambda: datetime.min.replace(tzinfo=timezone.utc)
@@ -34,8 +37,12 @@ class ReplyTarget:
     @property
     def reply_subject(self) -> str:
         s = self.subject.strip()
-        prefixes = ("re:", "回复:", "回复:", "答复:", "答复:")
-        return s if s.lower().startswith(prefixes) else f"Re: {s}"
+        prefixes = []
+        for quote in (":", "："):
+            for r in ("re", "回复", "答复"):
+                prefixes.append(r + quote)
+
+        return s if s.lower().startswith(tuple(prefixes)) else f"Re: {s}"
 
 
 def _decode(raw: str | None) -> str:
@@ -45,6 +52,18 @@ def _decode(raw: str | None) -> str:
         return str(make_header(decode_header(raw)))
     except Exception:
         return raw
+
+
+def _addrs(raw: str | None) -> list[str]:
+    """从 To/Cc 头里抽出 addr_spec 列表（小写），跳过空项。"""
+    if not raw:
+        return []
+    out: list[str] = []
+    for _, addr in getaddresses([_decode(raw)]):
+        a = (addr or "").strip().lower()
+        if a:
+            out.append(a)
+    return out
 
 
 def fetch_recent(
@@ -66,7 +85,7 @@ def fetch_recent(
             return []
         typ, fetched = m.fetch(
             b",".join(ids).decode(),
-            "(UID BODY.PEEK[HEADER.FIELDS (MESSAGE-ID REFERENCES SUBJECT FROM DATE)])",
+            "(UID BODY.PEEK[HEADER.FIELDS (MESSAGE-ID REFERENCES SUBJECT FROM TO CC DATE)])",
         )
         if typ != "OK":
             raise RuntimeError(f"IMAP fetch failed: {typ}")
@@ -101,6 +120,9 @@ def fetch_recent(
                 subject=_decode(msg.get("Subject")),
                 from_=_decode(msg.get("From")),
                 date=date_str,
+                from_addr=next(iter(_addrs(msg.get("From"))), ""),
+                to_addrs=_addrs(msg.get("To")),
+                cc_addrs=_addrs(msg.get("Cc")),
                 uid=uid,
                 sort_key=sort_dt,
             )
@@ -210,3 +232,42 @@ def replace_quote_block(body: str, new_block: str) -> str:
     base = body.rstrip()
     sep = "\n\n" if base else ""
     return base + sep + new_block.rstrip() + "\n"
+
+
+def _alias_or_addr(addr: str, contacts: Contacts) -> str:
+    """有别名用别名，否则原样返回邮箱地址。"""
+    return contacts.lookup_alias(addr) or addr
+
+
+def build_recipients(
+    target: ReplyTarget,
+    contacts: Contacts,
+    own_addr: str,
+    mode: str,
+) -> tuple[list[str], list[str]]:
+    """根据 reply 模式生成 (to, cc) 别名/地址列表。
+
+    mode:
+      - 'all'  : to=[原 From]，cc=原 To+Cc 去重去自己
+      - 'only' : to=[原 From]，cc=[]
+      - 'none' : to=[], cc=[]
+    """
+    if mode == "none":
+        return [], []
+    own = own_addr.strip().lower()
+    if not target.from_addr:
+        return [], []
+    to = [_alias_or_addr(target.from_addr, contacts)]
+    if mode == "only":
+        return to, []
+    seen = {target.from_addr.lower()}
+    if own:
+        seen.add(own)
+    cc: list[str] = []
+    for addr in target.to_addrs + target.cc_addrs:
+        a = addr.lower()
+        if a in seen:
+            continue
+        seen.add(a)
+        cc.append(_alias_or_addr(addr, contacts))
+    return to, cc

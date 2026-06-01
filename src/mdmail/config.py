@@ -68,6 +68,16 @@ class Contacts:
             return Address("", addr_spec=v)
         raise KeyError(f"未知联系人别名：{v!r}（请在 contacts.toml 注册）")
 
+    def lookup_alias(self, addr_spec: str) -> str | None:
+        """按邮箱地址反查别名（仅看 addr，忽略 display name）。命中返回别名，否则 None。"""
+        target = addr_spec.strip().lower()
+        if not target:
+            return None
+        for alias, address in self.table.items():
+            if address.addr_spec.lower() == target:
+                return alias
+        return None
+
 
 def _load_toml(path: Path) -> dict:
     if not path.exists():
