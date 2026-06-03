@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-import markdown2
+import mistune
 import premailer
 
 _DEFAULT_CSS = """
@@ -23,11 +23,13 @@ a { color: #0366d6; }
 """
 
 
+_md = mistune.create_markdown(
+    plugins=["strikethrough", "table", "task_lists"],
+)
+
+
 def render_md_to_html(md_text: str, css: str | None = None) -> str:
-    body = markdown2.markdown(
-        md_text,
-        extras=["tables", "fenced-code-blocks", "strike", "task_list"],
-    )
+    body = _md(md_text)
     style = css if css is not None else _DEFAULT_CSS
     html = f"""<!DOCTYPE html>
 <html><head><meta charset="utf-8"><style>{style}</style></head>
