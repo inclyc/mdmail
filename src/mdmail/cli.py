@@ -11,12 +11,10 @@ from mdmail.config import load_accounts, load_contacts, pick_account
 from mdmail.message import parse_md
 from mdmail.render import render_md_to_html
 from mdmail.reply import (
-    build_recipients,
     fetch_body,
     fetch_recent,
-    format_quote_block,
     pick_with_fzf,
-    replace_quote_block,
+    prepare_reply_post,
 )
 from mdmail.send import send_draft
 
@@ -112,23 +110,15 @@ def quote(
     target = pick_with_fzf(targets)
 
     text, source = fetch_body(account, target, folder=folder)
-    block = format_quote_block(target, text, source)
-
-    post.metadata["subject"] = target.reply_subject
-    post.metadata["in_reply_to"] = target.message_id
-    post.metadata["references"] = target.references + [target.message_id]
-
-    to_list, cc_list = build_recipients(
-        target, contacts, account.user, reply_mode
+    to_list, cc_list = prepare_reply_post(
+        post,
+        target,
+        contacts,
+        account.user,
+        text,
+        source,
+        reply_mode,
     )
-    if to_list:
-        post.metadata["to"] = to_list
-    if cc_list:
-        post.metadata["cc"] = cc_list
-    elif "cc" in post.metadata and reply_mode != "none":
-        del post.metadata["cc"]
-
-    post.content = replace_quote_block(post.content, block)
 
     md_path.parent.mkdir(parents=True, exist_ok=True)
     md_path.write_text(frontmatter.dumps(post) + "\n", encoding="utf-8")

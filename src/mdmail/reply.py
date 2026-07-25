@@ -13,6 +13,8 @@ from datetime import datetime, timezone
 from email.header import decode_header, make_header
 from email.utils import getaddresses, parsedate_to_datetime
 
+import frontmatter
+
 from mdmail.config import Account, Contacts
 
 QUOTE_BEGIN = "<!-- mdmail:quote-begin -->"
@@ -71,6 +73,15 @@ def fetch_recent(
     folder: str = "INBOX",
     count: int = 30,
 ) -> list[ReplyTarget]:
+    targets = fetch_reply_targets(account, folder=folder, count=count)
+    return [target for target in targets if target.message_id]
+
+
+def fetch_reply_targets(
+    account: Account,
+    folder: str = "INBOX",
+    count: int | None = None,
+) -> list[ReplyTarget]:
     if not account.imap_host:
         raise RuntimeError(f"账户 {account.name!r} 没有配置 imap_host")
 
@@ -80,16 +91,60 @@ def fetch_recent(
         typ, data = m.search(None, "ALL")
         if typ != "OK":
             raise RuntimeError(f"IMAP search failed: {typ}")
-        ids = data[0].split()[-count:]
+        ids = data[0].split()
+        if count is not None:
+            ids = ids[-count:]
         if not ids:
             return []
-        typ, fetched = m.fetch(
-            b",".join(ids).decode(),
+        fetched = _fetch_headers(m, ids)
+
+    targets = _parse_targets(fetched)
+    targets.sort(key=lambda t: t.sort_key, reverse=True)
+    return targets
+
+
+def _fetch_headers(m, ids: list[bytes]) -> list:
+    fetched: list = []
+    for offset in range(0, len(ids), 100):
+        batch = ids[offset : offset + 100]
+        typ, parts = m.fetch(
+            b",".join(batch).decode(),
             "(UID BODY.PEEK[HEADER.FIELDS (MESSAGE-ID REFERENCES SUBJECT FROM TO CC DATE)])",
         )
         if typ != "OK":
             raise RuntimeError(f"IMAP fetch failed: {typ}")
+        fetched.extend(parts)
+    return fetched
 
+
+def fetch_latest_from(
+    account: Account,
+    sender: str,
+    folder: str = "INBOX",
+) -> ReplyTarget:
+    targets = fetch_reply_targets(account, folder=folder)
+    return latest_from(targets, sender)
+
+
+def latest_from(targets: list[ReplyTarget], sender: str) -> ReplyTarget:
+    sender_lower = sender.strip().lower()
+    matches = [
+        target
+        for target in targets
+        if target.from_addr == sender_lower
+    ]
+    if not matches:
+        raise LookupError(f"没有找到来自 {sender} 的邮件")
+
+    target = max(matches, key=lambda item: item.sort_key)
+    if not target.message_id:
+        raise RuntimeError(f"来自 {sender} 的最新邮件缺少 Message-ID")
+    if not target.uid:
+        raise RuntimeError(f"来自 {sender} 的最新邮件缺少 UID")
+    return target
+
+
+def _parse_targets(fetched: list) -> list[ReplyTarget]:
     targets: list[ReplyTarget] = []
     for part in fetched:
         if not isinstance(part, tuple):
@@ -99,8 +154,6 @@ def fetch_recent(
         uid = uid_match.group(1).decode() if uid_match else ""
         msg = email.message_from_bytes(part[1])
         mid = (msg.get("Message-ID") or msg.get("Message-Id") or "").strip()
-        if not mid:
-            continue
         refs = [r for r in (msg.get("References", "") or "").split() if r]
         date_str = ""
         sort_dt = datetime.min.replace(tzinfo=timezone.utc)
@@ -127,7 +180,6 @@ def fetch_recent(
                 sort_key=sort_dt,
             )
         )
-    targets.sort(key=lambda t: t.sort_key, reverse=True)
     return targets
 
 
@@ -271,3 +323,31 @@ def build_recipients(
         seen.add(a)
         cc.append(_alias_or_addr(addr, contacts))
     return to, cc
+
+
+def prepare_reply_post(
+    post: frontmatter.Post,
+    target: ReplyTarget,
+    contacts: Contacts,
+    own_addr: str,
+    text: str,
+    source: str,
+    reply_mode: str = "all",
+) -> tuple[list[str], list[str]]:
+    post.metadata["subject"] = target.reply_subject
+    post.metadata["in_reply_to"] = target.message_id
+    post.metadata["references"] = target.references + [target.message_id]
+
+    to_list, cc_list = build_recipients(
+        target, contacts, own_addr, reply_mode
+    )
+    if to_list:
+        post.metadata["to"] = to_list
+    if cc_list:
+        post.metadata["cc"] = cc_list
+    elif "cc" in post.metadata and reply_mode != "none":
+        del post.metadata["cc"]
+
+    block = format_quote_block(target, text, source)
+    post.content = replace_quote_block(post.content, block)
+    return to_list, cc_list
