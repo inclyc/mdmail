@@ -14,11 +14,24 @@ from email.header import decode_header, make_header
 from email.utils import getaddresses, parsedate_to_datetime
 
 import frontmatter
+import mistune
+from mistune.renderers.markdown import MarkdownRenderer
 
 from mdmail.config import Account, Contacts
 
 QUOTE_BEGIN = "<!-- mdmail:quote-begin -->"
 QUOTE_END = "<!-- mdmail:quote-end -->"
+
+
+class _QuoteMarkdownRenderer(MarkdownRenderer):
+    def linebreak(self, token, state):
+        return "\\\n"
+
+
+_quote_md = mistune.create_markdown(
+    hard_wrap=True,
+    renderer=_QuoteMarkdownRenderer(),
+)
 
 
 @dataclass
@@ -247,10 +260,14 @@ def fetch_body(
     return text.strip(), "plain"
 
 
+def _normalize_quote_text(text: str) -> str:
+    return _quote_md(text).strip("\n")
+
+
 def format_quote_block(target: ReplyTarget, text: str, source: str) -> str:
     """把原文格式化成 markdown 引用块（带 marker）。"""
-    lines = text.splitlines() if text else []
-    # 折叠连续空行，避免嵌套引用产生大量 `> ` 空行
+    normalized = _normalize_quote_text(text) if text else ""
+    lines = normalized.splitlines() if normalized else []
     quoted = "\n".join(f"> {ln}" if ln else ">" for ln in lines) or "> (空)"
     note = "" if source != "html" else "<!-- 原邮件仅含 HTML，转换可能有损，请校对 -->\n"
     header = f"On {target.date}, {target.from_} wrote:" if target.date else f"{target.from_} wrote:"
