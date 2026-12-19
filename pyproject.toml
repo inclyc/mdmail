@@ -3,7 +3,7 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [project]
-name = "mdmail"
+name = "markdown-email"
 version = "0.1.0"
 description = "Markdown 邮件发送工具：用 .md 文件持久化邮件正文，组织内多账户共用"
 readme = "README.md"
@@ -24,6 +24,9 @@ mdmail = "mdmail.cli:main"
 
 [project.optional-dependencies]
 dev = ["pytest>=8.0"]
+
+[tool.hatch.build.targets.sdist]
+only-include = ["src/mdmail", "pyproject.toml", "README.md"]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/mdmail"]

@@ -2,6 +2,22 @@
 
 这是一个用 Markdown 编写、回复邮件的 Python 程序/库。
 
+## 安装
+
+安装命令行工具后，运行 `mdmail --help` 查看可用命令。
+
+```sh
+uv tool install --from markdown-email mdmail
+```
+
+在 Python 项目中使用时，安装 `markdown-email`，再用 `import mdmail` 导入。
+
+```sh
+uv add markdown-email
+```
+
+## 编写邮件
+
 用 Markdown 编写的动机，主要是因为各大邮件服务端：
 
 - 对纯文本编辑不够友好
